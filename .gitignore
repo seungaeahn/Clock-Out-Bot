@@ -1,0 +1,10 @@
+# 개인 설정 (위치, 퇴근 시간, 스타일 등)
+settings.json
+
+# 캐릭터 이미지 (각자 넣어서 사용)
+character.png
+캐릭터/*
+!캐릭터/.gitkeep
+_jpg변환/
+
+__pycache__/
