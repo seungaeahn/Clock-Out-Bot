@@ -8,3 +8,7 @@ character.png
 _jpg변환/
 
 __pycache__/
+
+# 메모지 내용 (개인 메모라 올리지 않음)
+memo.txt
+done_log.json
