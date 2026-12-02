@@ -768,13 +768,14 @@ def memo_changed(_e):
 
 
 def place_memo():
-    """캐릭터 왼쪽에 붙여서 띄우고, 공간이 없으면 오른쪽에."""
+    """캐릭터 왼쪽에 붙여서 띄우고, 공간이 없으면 오른쪽에. (캐릭터가 있는 모니터 안으로)"""
     x, y = root.winfo_x(), root.winfo_y()
+    _, work = monitor_of(x, y, W, H)
     bx1, _, bx2, _ = canvas.bbox(char_item)
     mx = x + bx1 - MEMO_W - P(6)
-    if mx < vx:
-        mx = min(x + bx2 + P(6), vx + vw - MEMO_W)
-    my = min(max(y + H - MEMO_H, vy), vy + vh - MEMO_H)
+    if mx < work[0]:
+        mx = min(x + bx2 + P(6), work[2] - MEMO_W)
+    my = min(max(y + H - MEMO_H, work[1]), work[3] - MEMO_H)
     memo.geometry(f"{MEMO_W}x{MEMO_H}+{mx}+{my}")
 
 
@@ -833,6 +834,7 @@ def start_drag(e):
     root._dx, root._dy = e.x, e.y
     root._press = (e.x_root, e.y_root)
     root._moved = False
+    root._dragging = True
 
 
 def drag(e):
@@ -848,6 +850,7 @@ def drag(e):
 
 
 def end_drag(_e):
+    root._dragging = False
     if not root._moved:
         toggle_memo()
         return
@@ -857,6 +860,57 @@ def end_drag(_e):
 canvas.bind("<Button-1>", start_drag)
 canvas.bind("<B1-Motion>", drag)
 canvas.bind("<ButtonRelease-1>", end_drag)
+
+
+# ---------- 모니터 밖으로 나가지 않게 (듀얼 모니터 해제·해상도 변경 대비) ----------
+class RECT(ctypes.Structure):
+    _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_ulong), ("rcMonitor", RECT), ("rcWork", RECT), ("dwFlags", ctypes.c_ulong)]
+
+
+user32 = ctypes.windll.user32
+user32.MonitorFromRect.restype = ctypes.c_void_p
+user32.MonitorFromRect.argtypes = [ctypes.POINTER(RECT), ctypes.c_ulong]
+user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.POINTER(MONITORINFO)]
+
+
+def monitor_of(x, y, w, h):
+    """창과 가장 많이 겹치는(없으면 가장 가까운) 모니터의 (전체 영역, 작업표시줄 뺀 영역)."""
+    mi = MONITORINFO()
+    mi.cbSize = ctypes.sizeof(MONITORINFO)
+    hmon = user32.MonitorFromRect(ctypes.byref(RECT(x, y, x + w, y + h)), 2)   # 2 = 가장 가까운 모니터
+    user32.GetMonitorInfoW(hmon, ctypes.byref(mi))
+    m, k = mi.rcMonitor, mi.rcWork
+    return (m.left, m.top, m.right, m.bottom), (k.left, k.top, k.right, k.bottom)
+
+
+def fit_on_screen(x, y, w, h):
+    """모니터 안에 다 보이면 그대로, 삐져나가면 가장 가까운 모니터 안으로 옮긴 좌표."""
+    mon, work = monitor_of(x, y, w, h)
+    if mon[0] <= x and x + w <= mon[2] and mon[1] <= y and y + h <= mon[3]:
+        return x, y
+    return min(max(x, work[0]), work[2] - w), min(max(y, work[1]), work[3] - h)
+
+
+def keep_on_screen():
+    """2초마다 확인. 모니터를 빼서 화면 밖에 있으면 데려옴 (저장된 위치는 그대로 둬서
+    모니터를 다시 꽂고 켜면 원래 자리로 감)."""
+    if not root._dragging:
+        x, y = root.winfo_x(), root.winfo_y()
+        nx, ny = fit_on_screen(x, y, W, H)
+        if (nx, ny) != (x, y):
+            root.geometry(f"+{nx}+{ny}")
+            if memo_open():
+                place_memo()
+        elif memo_open():
+            mx, my = memo.winfo_x(), memo.winfo_y()
+            if fit_on_screen(mx, my, MEMO_W, MEMO_H) != (mx, my):
+                place_memo()
+    root.after(2000, keep_on_screen)
 
 # ---------- 우클릭 메뉴 ----------
 menu = tk.Menu(root, tearoff=0)
@@ -891,14 +945,12 @@ if "cx" in settings and not settings.get("dpi_px"):
     save_settings(cx=settings["cx"], bottom=settings["bottom"], dpi_px=True)
 cx = settings.get("cx", sw - round(40 * S) - W // 2)
 bottom = settings.get("bottom", sh - round(80 * S))
-# 모니터 여러 대 전체 영역 안으로만 맞춤 (왼쪽/위쪽 모니터는 좌표가 음수)
-gsm = ctypes.windll.user32.GetSystemMetrics
-vx, vy, vw, vh = gsm(76), gsm(77), gsm(78), gsm(79)
-x = min(max(cx - W // 2, vx), vx + vw - W)
-y = min(max(bottom - H, vy), vy + vh - H)
+root._dragging = False
+x, y = fit_on_screen(cx - W // 2, bottom - H, W, H)
 root.geometry(f"+{x}+{y}")
 
 draw()
 schedule_rotate()
 animate()
+keep_on_screen()
 root.mainloop()
